@@ -75,8 +75,12 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   // the sheng way (uefi-sheng MemoryMapLib "DRAM bank 1 low/high"), because gDS->AddMemorySpace in
   // UkeBootMemoryDxe cannot map ranges outside the SEC page tables (its ADD_BELOW = SIZE_4GB).
   // 0x880000000/0x8B0000000/0x8B8100000 pieces are left out until the big run is validated.
-  {"DRAM bank high 0x8C0000000", 0x8C0000000, 0xC0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
-  {"DRAM bank high 0x980000000", 0x980000000, 0x180000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  // 8 GB SKU: the high run is 0x8C0000000 + 0x140000000 (5 GiB, ends exactly at 0xA0000000) per this unit's
+  // /memory reg. The 12 GB reference had two adjacent banks (0x8C0000000+0xC0000000 and 0x980000000+0x180000000)
+  // merging into 9 GiB; mapping that much here would hand the allocator DRAM that does not exist below
+  // 0xA0000000 and abort on first touch. Keep one bank until the kernel proves it needs the fragments
+  // (0x880000000+0x2FB00000, 0x8B0000000+0x9F00000, 0x8BA100000+0x1E00000).
+  {"DRAM bank high 0x8C0000000", 0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IMEM Cookie Base", 0x146AA000, 0x00016000, AddDev, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IPC_ROUTER_TOP", 0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},

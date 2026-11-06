@@ -30,6 +30,7 @@ class CommonPlatform ():
     Scopes = ('uke', 'gcc_aarch64_linux', 'edk2-build')
     WorkspaceRoot = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     PackagesPath = (
+        "/home/tonghua/Code/mcOS/work/push/UniXNU/package",
         "Platforms/Xiaomi",
         "Common/Mu",
         "Common/Mu_OEM_Sample",

@@ -52,8 +52,10 @@
   INF FatPkg/EnhancedFatDxe/Fat.inf
   INF MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
 
-!if $(UKE_VENDOR_HW) == 1
+!if $(UKE_VENDOR_HW) == 1 && $(UKE_VENDOR_STORAGE) == 1
   INF Binaries/uke/QcomPkg/Drivers/UFSDxe/UFSDxe.inf
+!endif
+!if $(UKE_VENDOR_HW) == 1
   INF Binaries/uke/QcomPkg/Drivers/CmdDbDxe/CmdDbDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/PwrUtilsDxe/PwrUtilsDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/RpmhDxe/RpmhDxe.inf
@@ -83,7 +85,9 @@
 !if $(UKE_VENDOR_HW) == 1
   INF Binaries/uke/QcomPkg/Drivers/GpiDxe/GpiDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/SPIDxe/SPIDxe.inf
+!if $(UKE_VENDOR_STORAGE) == 1
   INF Binaries/uke/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
+!endif
   INF Binaries/uke/QcomPkg/Drivers/FeatureEnablerDxe/FeatureEnablerDxe.inf
 
   # USE_CUSTOM_DISPLAY_DRIVER = 1: stock uke display chain (board DEPEX glue,
@@ -104,8 +108,9 @@
   INF Binaries/uke/QcomPkg/Drivers/LimitsDxe/LimitsDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/DDRInfoDxe/DDRInfoDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/UsbfnDwc3Dxe/UsbfnDwc3Dxe.inf
-  INF Binaries/uke/QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf
-  INF Binaries/uke/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
+  # No xHCI host driver in the stock uke image: uke exposes USB
+  # device mode only (Dwc3 function controller).
+  # INF Binaries/uke/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
 !endif
 
   INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf

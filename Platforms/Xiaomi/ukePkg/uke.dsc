@@ -26,7 +26,12 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = ukePkg/uke.fdf
   USE_CUSTOM_DISPLAY_DRIVER      = 0
-  UKE_VENDOR_HW                  = 0
+  UKE_VENDOR_HW                  = 1
+  # UFSDxe/SdccDxe probe real storage controllers and can hang a board whose
+  # clock/power tree is not what the driver expects. The USB log channel needs no
+  # storage at all (it serves a RAM disk), so this is a separate switch:
+  #   UKE_VENDOR_STORAGE = 0  -> log channel only, no UFS/SD probing
+  UKE_VENDOR_STORAGE             = 1
 
   #
   # 0 = SM8635
@@ -69,6 +74,20 @@
   #
   gQcomPkgTokenSpaceGuid.PcdPlatformType|"LA"
 
+  #
+  # USB log channel (UkeUsbLogDxe): seconds the mass-storage window stays open.
+  #
+  gUkePkgTokenSpaceGuid.PcdUkeUsbLogHoldSeconds|40
+
+  #
+  # The kernel's own panic log window. Verified against the shipped ADT:
+  # /chosen/pram reg = 0x9FFE00000 + 0x200000 (devicetree.py writes it from
+  # board.toml [payload.adt] panic_region; the pram node make-uke-adt.py builds
+  # at 0xFF800000 does not reach the ADT). Keep the two in sync.
+  #
+  gUkePkgTokenSpaceGuid.PcdUkePramBase|0x9FFE00000
+  gUkePkgTokenSpaceGuid.PcdUkePramSize|0x200000
+
 [LibraryClasses]
   #
   # Memory Libraries
@@ -90,4 +109,5 @@
   UniXNUPkg/Application/UniXNU/UniXNU.inf
   UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
   ukePkg/Drivers/UkeBootMemoryDxe/UkeBootMemoryDxe.inf
+  ukePkg/Drivers/UkeUsbLogDxe/UkeUsbLogDxe.inf
   DarwinBootPkg/Driver/DarwinBoot.inf

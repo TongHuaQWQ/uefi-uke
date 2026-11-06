@@ -49,7 +49,7 @@ APRIORI DXE {
   INF MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
   INF MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
 
-!if $(UKE_VENDOR_HW) == 1
+!if $(UKE_VENDOR_HW) == 1 && $(UKE_VENDOR_STORAGE) == 1
   INF Binaries/uke/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/UFSDxe/UFSDxe.inf
 !endif
@@ -72,6 +72,9 @@ APRIORI DXE {
   INF Binaries/uke/QcomPkg/Drivers/SPSSDxe/SPSSDxe.inf
 !endif
 
+  # UsbConfigDxe's DEPEX needs gEfiAcpiSdtProtocolGuid; see uke.fdf.
+  INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+
   INF SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
   INF MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
   INF MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf
@@ -90,8 +93,9 @@ APRIORI DXE {
   INF Binaries/uke/QcomPkg/Drivers/QcomChargerDxe/QcomChargerDxeLA.inf
   INF Binaries/uke/QcomPkg/Drivers/ChargerExDxe/ChargerExDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/UsbfnDwc3Dxe/UsbfnDwc3Dxe.inf
-  INF Binaries/uke/QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf
-  INF Binaries/uke/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
+  # No xHCI host driver in the stock uke image: uke exposes USB
+  # device mode only (Dwc3 function controller).
+  # INF Binaries/uke/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
 !endif
 
   INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf

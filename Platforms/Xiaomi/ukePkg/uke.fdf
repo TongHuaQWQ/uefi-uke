@@ -95,13 +95,21 @@ READ_LOCK_STATUS   = TRUE
   INF SiliciumPkg/Drivers/SmBiosTableDxe/SmBiosTableDxe.inf
 
   # ACPI
-  #INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+  # AcpiTableDxe is not here for its tables (this platform hands XNU a device
+  # tree, not ACPI) but because UsbConfigDxe's DEPEX requires
+  # gEfiAcpiSdtProtocolGuid; without the producer the whole USB device stack
+  # stays undispatched.
+  INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
   #INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
   #INF RuleOverride = ACPITABLE uke/AcpiTables.inf
 
   # UniXNU boot manager and registrar
   INF UniXNUPkg/Application/UniXNU/UniXNU.inf
   INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
+
+  # USB log channel: serves a RAM log disk and the UFS LUNs over the DWC3
+  # function controller so the host can read the boot log as a disk.
+  INF ukePkg/Drivers/UkeUsbLogDxe/UkeUsbLogDxe.inf
 
   # IORT DT
   INF QcomPkg/Drivers/IortDtDxe/IortDtDxe.inf
