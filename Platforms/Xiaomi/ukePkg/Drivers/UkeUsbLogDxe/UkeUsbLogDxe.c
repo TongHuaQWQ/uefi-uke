@@ -95,6 +95,7 @@ STATIC EFI_GUID  mUsbfnIoProtocolGuid = {
 #define UKE_LOG_BLOCK_SIZE  EFI_PAGE_SIZE
 #define UKE_LOG_BLOCKS      256 /* 1 MiB of text: UEFI phase + the previous boot */
 #define UKE_PRAM_TEXT_MAX   (192 * 1024) /* how much of the pram window we copy */
+#define UKE_PANEL_TAIL_LINES 34          /* lines of the previous log echoed to the panel */
 #define UKE_LOG_MAX_LUNS    8
 #define UKE_LOG_LINE_MAX    200
 
@@ -382,6 +383,9 @@ DumpPreviousBootLog (
   UINTN                       Printable;
   UINTN                       TextBytes;
   CHAR8                       Sample[49];
+  UINTN                       PanelTail[UKE_PANEL_TAIL_LINES];
+  UINTN                       PanelTailAt;
+  UINTN                       PanelTailCount;
 
   Base = PcdGet64 (PcdUkePramBase);
   Size = PcdGet64 (PcdUkePramSize);
@@ -400,11 +404,13 @@ DumpPreviousBootLog (
     return;
   }
 
-  Pram      = (CONST UINT8 *)(UINTN)Base;
-  Printable = 0;
-  TextBytes = 0;
-  RunStart  = 0;
-  Sample[0] = '\0';
+  Pram          = (CONST UINT8 *)(UINTN)Base;
+  Printable     = 0;
+  TextBytes     = 0;
+  RunStart      = 0;
+  PanelTailAt   = 0;
+  PanelTailCount = 0;
+  Sample[0]     = '\0';
 
   Log ("--- pram 0x%lx (%u KiB) from the previous boot ---", Base, Size / 1024);
 
@@ -440,6 +446,12 @@ DumpPreviousBootLog (
       }
 
       if (TextBytes + Printable + 2 < UKE_PRAM_TEXT_MAX) {
+        PanelTail[PanelTailAt] = mLogLen;
+        PanelTailAt = (PanelTailAt + 1) % UKE_PANEL_TAIL_LINES;
+        if (PanelTailCount < UKE_PANEL_TAIL_LINES) {
+          PanelTailCount++;
+        }
+
         LogAppendRaw ((CONST CHAR8 *)&Pram[RunStart], Printable);
         LogAppendRaw ("\n", 1);
         TextBytes += Printable + 1;
@@ -454,6 +466,22 @@ DumpPreviousBootLog (
     Log ("pram first text: \"%a\"", Sample);
   } else {
     Log ("pram first text: <none: DRAM did not survive, or the kernel never wrote>");
+  }
+
+  //
+  // Fallback for a host that cannot reach the USB LUN: echo the newest lines onto the panel while the
+  // mass-storage window holds the screen still. About 34 lines fit in a photograph of this display, so
+  // even with no USB at all the tail of the previous boot's kernel log is readable.
+  //
+  if (PanelTailCount > 0) {
+    UINTN  Line;
+    UINTN  First;
+
+    AsciiPrint ("--- previous boot log, last %u lines ---\n", PanelTailCount);
+    First = (PanelTailAt + UKE_PANEL_TAIL_LINES - PanelTailCount) % UKE_PANEL_TAIL_LINES;
+    for (Line = 0; Line < PanelTailCount; Line++) {
+      AsciiPrint ("%a\n", &mLog[PanelTail[(First + Line) % UKE_PANEL_TAIL_LINES]]);
+    }
   }
 }
 
