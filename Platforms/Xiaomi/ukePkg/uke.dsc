@@ -51,7 +51,7 @@
   # UEFI Stack
   #
   gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase|0xA760D000
-  gArmPlatformTokenSpaceGuid.PcdCPUCorePrimaryStackSize|0x40000
+  gArmPlatformTokenSpaceGuid.PcdCPUCorePrimaryStackSize|0x00100000
 
   #
   # SMBIOS

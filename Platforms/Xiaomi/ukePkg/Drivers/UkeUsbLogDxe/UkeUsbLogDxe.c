@@ -625,6 +625,12 @@ UkeUsbLogDxeEntry (
   ZeroMem (mLog, sizeof (mLog));
   mLogLen = 0;
 
+  //
+  // First line of the disk: if the firmware dies before ReadyToBoot this is the only
+  // evidence that this driver's entry point ran at all.
+  //
+  Log ("UKE-LOG: driver entry");
+
   Status = InstallLogDisk ();
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "UKE-LOG: cannot publish the log disk: %r\n", Status));
