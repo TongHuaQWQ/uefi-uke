@@ -141,6 +141,38 @@ STATIC UINTN                  mLogLen;
 STATIC EFI_BLOCK_IO_MEDIA     mLogMedia;
 STATIC EFI_BLOCK_IO_PROTOCOL  mLogBlockIo;
 
+/**
+  Bridge to Gunyah's virtual watchdog (the same calls UkeBootMemoryDxe makes, which are the
+  ones Android's gh_virt_wdt driver makes). The tablet resets about half a minute into a boot
+  nobody pets, and this driver holds the CPU for the mass-storage window, so it pets too.
+**/
+STATIC
+VOID
+UkeWatchdogPet (
+  OUT UINT64  *Status
+  )
+{
+  register UINT64 X0 __asm ("x0") = 0x86000007;
+  register UINT64 X1 __asm ("x1") = 0;
+  register UINT64 X2 __asm ("x2") = 0;
+  register UINT64 X3 __asm ("x3") = 0;
+  register UINT64 X4 __asm ("x4") = 0;
+  register UINT64 X5 __asm ("x5") = 0;
+  register UINT64 X6 __asm ("x6") = 0;
+  register UINT64 X7 __asm ("x7") = 0;
+
+  __asm__ volatile (
+    "smc #0"
+    : "+r" (X0), "+r" (X1)
+    : "r" (X2), "r" (X3), "r" (X4), "r" (X5), "r" (X6), "r" (X7)
+    : "memory"
+    );
+
+  if (Status != NULL) {
+    *Status = X0;
+  }
+}
+
 STATIC
 VOID
 Log (
@@ -621,6 +653,12 @@ UkeUsbLogReadyToBoot (
   gBS->SetWatchdogTimer (0, 0, 0, NULL);
   Log ("UKE-LOG: usb up, vol-up ends");
 
+  {
+    UINT64  WatchdogStatus;
+    UkeWatchdogPet (&WatchdogStatus);
+    Log ("UKE-LOG: gunyah pet %lx", WatchdogStatus);
+  }
+
   while (HoldSeconds > 0) {
     (VOID)Msd->EventHandler (Msd);
     if (VolumeUpPressed ()) {
@@ -628,6 +666,7 @@ UkeUsbLogReadyToBoot (
       break;
     }
 
+    UkeWatchdogPet (NULL);
     gBS->Stall (20 * 1000);
     if ((HoldSeconds % 5) == 0) {
       Log ("UKE-LOG: t=%u", HoldSeconds);

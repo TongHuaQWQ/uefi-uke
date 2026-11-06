@@ -77,7 +77,7 @@
   #
   # USB log channel (UkeUsbLogDxe): seconds the mass-storage window stays open.
   #
-  gUkePkgTokenSpaceGuid.PcdUkeUsbLogHoldSeconds|40
+  gUkePkgTokenSpaceGuid.PcdUkeUsbLogHoldSeconds|20
 
   #
   # The kernel's own panic log window. Verified against the shipped ADT:
