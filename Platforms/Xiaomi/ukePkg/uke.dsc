@@ -26,7 +26,7 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = ukePkg/uke.fdf
   USE_CUSTOM_DISPLAY_DRIVER      = 0
-  UKE_VENDOR_HW                  = 1
+  UKE_VENDOR_HW                  = 0
   # UFSDxe/SdccDxe probe real storage controllers and can hang a board whose
   # clock/power tree is not what the driver expects. The USB log channel needs no
   # storage at all (it serves a RAM disk), so this is a separate switch:
