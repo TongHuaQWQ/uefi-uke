@@ -91,11 +91,30 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IMEM Cookie Base", 0x146AA000, 0x00016000, AddDev, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IPC_ROUTER_TOP", 0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+  // GCC (live DT: gcc: clock-controller@100000, reg <0x100000 0x1f4200>) was missing
+  // from this map even though the vendor ClockDxe and UkeUsbLogDxe's USB hand-off
+  // probe both read it, and an unmapped read is a data abort with no log line.
+  {"GCC", 0x00100000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"SECURITY CONTROL", 0x00780000, 0x00007000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"QUP", 0x00800000, 0x00300000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"PRNG_CFG_PRNG", 0x010C0000, 0x0000C000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"CRYPTO0 CRYPTO", 0x01DC0000, 0x00040000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"CORE_TOP_CSR", 0x01F00000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+  // GFX: the whole 0x03D00000-aperture in one entry, deliberately not split. The live device tree
+  // puts every GPU-side block inside these 1 MiB: the KGSL register block starts at 0x3d00000
+  // (reg <0x3d00000 0x40000 0x3d50000 0x10000 0x3d61000 0x800 0x3d9e000 0x1000 ...>,
+  // live.dts:13682), GPUCC at 0x3d90000 + 0xa000 (:13396) and the GPU SMMU at 0x3da0000 + 0x40000
+  // plus 0x3de6000 (:15235) with two more pages at 0x3de8000/0x3dec000 (:15255).
+  //
+  // Why one entry matters: the vendor ClockDxe takes its GPUCC base from this registration, and a
+  // board that exposed GPUCC/CPR/GPU-SMMU as separate partial ranges had the whole registration
+  // rejected, leaving that base unset -- "partial GPUCC/CPR/SMMU resource HOBs made that whole-region
+  // registration fail and left the ClockDxe GPUCC base unset. The board now exposes one complete GFX
+  // Device MMIO region" (unixnu-docs/upstream-docs/docs/devices/oneplus13t.md:270).
+  // ClockDxe is off in this build (Include/DXE.inc), so this is a prerequisite for turning it back
+  // on, not a fix with an effect today; the KGSL ranges outside this aperture (0x10048000,
+  // 0x10900000, 0x10b05000) still need their own entries before any GPU driver runs under UEFI.
+  {"GFX", 0x03D00000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"PERIPH_SS", 0x08800000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"USB", 0x0A600000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"AOSS", 0x0B000000, 0x04000000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
