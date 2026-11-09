@@ -30,7 +30,15 @@ class CommonPlatform ():
     Scopes = ('uke', 'gcc_aarch64_linux', 'edk2-build')
     WorkspaceRoot = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     PackagesPath = (
-        "/home/tonghua/Code/mcOS/work/push/UniXNU/package",
+        # UniXNUPkg (the UniXNU boot menu / DXE) lives in the core checkout, not in this firmware tree,
+        # so it needs an absolute path. That path used to be a hard-coded "/home/tonghua/...", which
+        # broke the build for anyone else and for any other checkout location. UNIXNU_PACKAGE_DIR
+        # overrides it; the default is the layout the project actually uses (mcOS/workspace/uefi-uke
+        # next to mcOS/work/push/UniXNU/package).
+        os.environ.get(
+            "UNIXNU_PACKAGE_DIR",
+            os.path.join(os.path.dirname(os.path.dirname(WorkspaceRoot)), "work", "push", "UniXNU", "package"),
+        ),
         "Platforms/Xiaomi",
         "Common/Mu",
         "Common/Mu_OEM_Sample",
