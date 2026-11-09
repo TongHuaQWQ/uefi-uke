@@ -24,6 +24,7 @@
 #include <Library/FdtLib.h>
 #include <Library/HobLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <UkeMemStatus.h>
 #include <Protocol/BlockIo.h>
@@ -548,6 +549,96 @@ PublishInitrd (
 // /dev/watchdog is open; XNU has no such driver, so the tablet resets about
 // half a minute into the boot.  These are the same SMC calls the driver makes.
 //
+/**
+  Copy one printable line out of the pram window into the status table.
+
+  @param[in]  From    first byte of the line
+  @param[in]  Limit   bytes that may be read from From
+  @param[in]  Slots   destination capacity
+**/
+STATIC
+VOID
+CopyPanicLine (
+  IN CONST UINT8  *From,
+  IN UINTN         Limit,
+  IN UINTN         Slots
+  )
+{
+  UINTN  Index;
+
+  for (Index = 0; (Index < Limit) && (Index + 1 < Slots); Index++) {
+    if ((From[Index] < 0x20) || (From[Index] >= 0x7f)) {
+      break;
+    }
+
+    mMemStatus.PanicLine[Index] = (CHAR8)From[Index];
+  }
+
+  mMemStatus.PanicLine[Index] = '\0';
+}
+
+/**
+  Fill mMemStatus.PanicLine from the pram window the previous boot left behind.
+
+  XNU keeps its panic text in the region this board reserves for it, and the upstream uke device record
+  names reading it back as the diagnostics method: "the panic screen and last-panic line read back from
+  the reserved pram log on hardware" (unixnu-docs/upstream-docs/docs/zh/devices/uke.md §诊断). Doing it
+  here -- before the kernel that will overwrite the window is started -- is what makes a crash readable
+  in the boot menu after a reboot, with no storage driver on the kernel side.
+
+  Two sources, in order of preference:
+    1. a line beginning with "panic(" in the first 64 KiB, which is XNU's own header;
+    2. the breadcrumb this port's kernel leaves at pram + 0x1100 (UkeLastLog).
+  The window is only touched when the DXE core already describes it: an unmapped read here would fault
+  before anything reaches the screen.
+**/
+STATIC
+VOID
+ReadPanicLine (
+  VOID
+  )
+{
+  EFI_STATUS                       Status;
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Descriptor;
+  CONST UINT8                     *Pram;
+  UINT64                           Base;
+  UINT64                           Size;
+  UINTN                            Index;
+  UINTN                            Scan;
+
+  Base = PcdGet64 (PcdUkePramBase);
+  Size = PcdGet64 (PcdUkePramSize);
+  if ((Base == 0) || (Size < EFI_PAGE_SIZE)) {
+    return;
+  }
+
+  Status = gDS->GetMemorySpaceDescriptor (Base, &Descriptor);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: panic line: pram 0x%lx not described %r\n", Base, Status));
+    return;
+  }
+
+  Pram = (CONST UINT8 *)(UINTN)Base;
+  Scan = (UINTN)MIN (Size, 0x10000u);
+
+  for (Index = 0; Index + 7 < Scan; Index++) {
+    if (((Index == 0) || (Pram[Index - 1] == '\n') || (Pram[Index - 1] == '\r')) &&
+        (CompareMem ((VOID *)(Pram + Index), "panic(", 6) == 0))
+    {
+      CopyPanicLine (Pram + Index, Scan - Index, sizeof (mMemStatus.PanicLine));
+      DEBUG ((DEBUG_ERROR, "UKEMEM: panic line from pram+0x%lx: %a\n", (UINT64)Index, mMemStatus.PanicLine));
+      return;
+    }
+  }
+
+  if (0x1100 + 64 <= Size) {
+    CopyPanicLine (Pram + 0x1100, 64, sizeof (mMemStatus.PanicLine));
+    if (mMemStatus.PanicLine[0] != '\0') {
+      DEBUG ((DEBUG_ERROR, "UKEMEM: last log from pram+0x1100: %a\n", mMemStatus.PanicLine));
+    }
+  }
+}
+
 STATIC
 VOID
 UkeScmCall (
@@ -601,7 +692,12 @@ UkeBootMemoryDxeEntry (
   ZeroMem (&mMemStatus, sizeof (mMemStatus));
   mMemStatus.Magic   = UKE_MEM_STATUS_MAGIC;
   mMemStatus.Version = UKE_MEM_STATUS_VERSION;
-  Status             = gBS->InstallConfigurationTable (&gUkeMemStatusGuid, &mMemStatus);
+  //
+  // Fill the panic line before publishing, so the menu shows it even when a later step in this
+  // function returns early.
+  //
+  ReadPanicLine ();
+  Status = gBS->InstallConfigurationTable (&gUkeMemStatusGuid, &mMemStatus);
   DEBUG ((DEBUG_ERROR, "UKEMEM: status table %r\n", Status));
 
   Hob = GetFirstGuidHob (&gSiliciumEntryArgHobGuid);
