@@ -27,7 +27,10 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"qdss_apps_region@82800000", 0x82800000, 0x02000000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"xbl_ramdump_region@84a00000", 0x84A00000, 0x00200000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"dsm_partition_1_region@86b00000", 0x86B00000, 0x03700000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  {"mpss_region@8bc00000", 0x8BC00000, 0x0CD00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  // Stock uke DT marks mpss_region status="disabled" (Wi-Fi-only tablet, no cellular modem).
+  // Reclaim the 2 MiB-aligned 204 MiB body as Conv and keep a 1 MiB guard before q6_mpss_dtb_region@98900000.
+  {"mpss_reclaim@8bc00000", 0x8BC00000, 0x0CC00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"mpss_guard@98800000", 0x98800000, 0x00100000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"q6_mpss_dtb_region@98900000", 0x98900000, 0x00080000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"ipa_fw_region@98980000", 0x98980000, 0x00010000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"ipa_gsi_region@98990000", 0x98990000, 0x0000A000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
@@ -48,8 +51,9 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"tatags_region@d8800000", 0xD8800000, 0x093B0000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"reserved_region@e1bb0000", 0xE1BB0000, 0x00190000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"Display Reserved", 0xE3940000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
-  {"trust_ui_vm_region@f3800000", 0xF3800000, 0x04400000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  {"oem_vm_region@f7c00000", 0xF7C00000, 0x04C00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  // Stock uke DT marks trust_ui_vm_region (68 MiB) and oem_vm_region (76 MiB) as reusable CMA.
+  {"trust_ui_vm_region@f3800000", 0xF3800000, 0x04400000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"oem_vm_region@f7c00000", 0xF7C00000, 0x04C00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"llcc_lpi_region@ff800000", 0xFF800000, 0x00380000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   // GMU pool (the ADT's gmu-memory node): the physical pages of the GMU payloads, adopted by the
   // NativeAdreno driver over IODeviceMemory::withRange instead of allocated from the kernel VM.
@@ -75,8 +79,21 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   // the sheng way (uefi-sheng MemoryMapLib "DRAM bank 1 low/high"), because gDS->AddMemorySpace in
   // UkeBootMemoryDxe cannot map ranges outside the SEC page tables (its ADD_BELOW = SIZE_4GB).
   // 0x880000000/0x8B0000000/0x8B8100000 pieces are left out until the big run is validated.
+  // High DRAM fragments below 0x8C0000000 (shared by 8 GB & 12 GB SKUs; verified zero overlap with /reserved-memory).
+  // Strictly 2 MiB-aligned (762 + 158 + 28 = +948 MiB) so ArmConfigureMmu() uses L2 block entries only.
+  {"DRAM bank high frag1 0x880000000", 0x880000000, 0x02FA00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DRAM bank high frag2 0x8B0000000", 0x8B0000000, 0x009E00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DRAM bank high frag3 0x8BA200000", 0x8BA200000, 0x001C00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+#if defined(UKE_RAM_GB) && (UKE_RAM_GB == 8)
+  // 8 GB SKU high DRAM ends at 0xA00000000 (5 GiB from 0x8C0000000), reserving top 2 MiB for pram + 64 KiB boot stamps.
+  {"DRAM bank high 0x8C0000000", 0x8C0000000, 0x13FDF0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"Uke Boot Stamps", 0x9FFDF0000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+  {"Uke Pram Window", 0x9FFE00000, 0x00200000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+#else
+  // 12 GB SKU (default): 9 GiB high DRAM from 0x8C0000000 to 0xB00000000.
   {"DRAM bank high 0x8C0000000", 0x8C0000000, 0xC0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"DRAM bank high 0x980000000", 0x980000000, 0x180000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+#endif
   {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IMEM Cookie Base", 0x146AA000, 0x00016000, AddDev, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IPC_ROUTER_TOP", 0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},

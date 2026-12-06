@@ -27,6 +27,7 @@
   FLASH_DEFINITION               = ukePkg/uke.fdf
   USE_CUSTOM_DISPLAY_DRIVER      = 0
   UKE_VENDOR_HW                  = 0
+  UKE_RAM_GB                     = 12
 
   #
   # 0 = SM8635
@@ -91,3 +92,6 @@
   UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
   ukePkg/Drivers/UkeBootMemoryDxe/UkeBootMemoryDxe.inf
   DarwinBootPkg/Driver/DarwinBoot.inf
+
+[BuildOptions]
+  *_*_*_CC_FLAGS = -DUKE_RAM_GB=$(UKE_RAM_GB)
