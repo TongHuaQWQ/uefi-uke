@@ -43,6 +43,7 @@ MODULES = [
     ("HALIOMMUDxe/HALIOMMUDxe.inf", "HALIOMMU"),
     ("ULogDxe/ULogDxe.inf", "ULogDxe"),
     ("IPCCDxe/IPCCDxe.inf", "IPCCDxe"),
+    ("Smp2pDxe/Smp2pDxe.inf", "Smp2pDxe"),
     ("GLinkDxe/GLinkDxe.inf", "GlinkDxe"),
     ("CmdDbDxe/CmdDbDxe.inf", "CmdDbDxe"),
     ("PwrUtilsDxe/PwrUtilsDxe.inf", "PwrUtilsDxe"),

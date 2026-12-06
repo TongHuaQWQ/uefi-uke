@@ -1,0 +1,52 @@
+## @file
+#  Hand-off watchdog: reset the platform when a payload/loader stall makes no progress.
+#
+#  The failure this answers is the tablet sitting on DarwinBoot's bars with XNU's
+#  "Unhandled implementation specific error" on the text console and no way back to the
+#  menu except a long press, which loses every pram buffer. While firmware still owns
+#  the machine this driver keeps a deadline running (CNTPCT_EL0, no interrupts - timer
+#  events are dead on this board) and resets when the loader stops making progress.
+#
+#  It is listed in APRIORI right after UkeProgressDxe so its gBS->StartImage hook is in
+#  place before BDS starts the payload, and it must be in DXE.inc too: APRIORI alone
+#  ships no FFS for a module.
+#
+#  Both switches live in uke.dsc and reach the code as PCDs, so a build with
+#  UKE_HANDOFF_RESET=0 differs only by a constant-false branch.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = UkeHandoffDxe
+  FILE_GUID                      = 7E3A5B2C-4D6F-4A8B-9C1D-2E3F4A5B6C82
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UkeHandoffDxeEntry
+
+[Sources]
+  UkeHandoffDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  ukePkg/uke.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  PcdLib
+  DxeServicesTableLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiRuntimeServicesTableLib
+
+[Pcd]
+  gUkePkgTokenSpaceGuid.PcdUkeHandoffReset
+  gUkePkgTokenSpaceGuid.PcdUkeHandoffTimeoutSeconds
+
+[Guids]
+  gEfiEventExitBootServicesGuid
+
+[Depex]
+  TRUE

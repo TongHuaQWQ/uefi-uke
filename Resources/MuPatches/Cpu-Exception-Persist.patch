@@ -1,0 +1,347 @@
+diff --git a/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c b/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
+index 9116ba9d96..ccae365303 100644
+--- a/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
++++ b/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
+@@ -17,6 +17,9 @@
+ #include <Library/PeCoffGetEntryPointLib.h>
+ #include <Library/PrintLib.h>
+ #include <Library/SerialPortLib.h>
++// MU_CHANGE START - uke: persist the dump (see UkePramPersistException below)
++#include <Library/ResetSystemLib.h>
++// MU_CHANGE END
+ #include <Protocol/DebugSupport.h>
+ 
+ #include <CpuExceptionHelpers.h>
+@@ -44,6 +47,276 @@ STATIC CHAR8  *mExceptionTypeString[] = {
+ 
+ STATIC BOOLEAN  mRecursiveException;
+ 
++//
++// MU_CHANGE START - uke: a firmware exception has to survive the reset
++//
++// Hardware evidence: the payload's kernel entry shows DarwinBoot's green and blue bars
++// and then XNU's "Unhandled implementation specific error" (osfmk/arm64/sleh.c:554, a
++// kernel panic from arm64_implementation_specific_error ()) with the tablet stuck - the
++// power key does nothing, and the only way out is a long press, which loses every
++// buffer. A UEFI exception on the way there has the same shape: the dump scrolls away,
++// or the screen is repainted, or the reset loses it, and there is nothing left to read.
++//
++// So write the whole dump - vector, exception type string, ESR/EC/IL, FAR, ELR, SP, LR,
++// FP, X0 and the faulting image - into the one window a reset does not clear: "Log
++// Buffer" in the platform's memory map, at +0x400, right above the platform's stage log
++// (UkePersistBlock, ukePkg/Include/UkePersist.h). Nothing below allocates, calls a
++// protocol or prints: the fault can have happened with a broken stack, inside the
++// memory allocator, or while the console was mid-write.
++//
++// Both decisions come from the platform, not from here. UkeProgressDxe publishes
++// UkePersistBlock.Flags (offset 24) from its PCDs before any driver that can fault runs:
++//   bit0 - keep the dump,
++//   bit1 - reset the platform instead of hanging, so the next boot lands in the menu.
++// This file is upstream code, built for every device in the tree, so with the magic word
++// absent or the bits clear it must behave exactly as upstream does - and it does: the
++// first thing UkePramFlags () does is refuse to touch DRAM that is not that block.
++//
++#define UKE_PRAM_BASE            0xA7605000ULL
++#define UKE_PRAM_MAGIC           0x314B4555U                            /* "UEK1" */
++#define UKE_PRAM_BOOT_OFFSET     8                                      /* UkePersistBlock.Boot */
++#define UKE_PRAM_FLAGS_OFFSET    24                                     /* UkePersistBlock.Flags */
++#define UKE_PRAM_CRASHES_OFFSET  28                                     /* UkePersistBlock.Crashes */
++#define UKE_PRAM_FLAG_EXCEPTION  0x00000001U
++#define UKE_PRAM_FLAG_RESET      0x00000002U
++#define UKE_PRAM_CRASH_OFFSET    0x400
++#define UKE_PRAM_CRASH_MAGIC     0x4B524355U                            /* "UCRK" */
++#define UKE_PRAM_CRASH_VERSION   1
++#define UKE_PRAM_CRASH_SIZE      0xC0
++#define UKE_PRAM_TYPE_CHARS      16
++#define UKE_PRAM_NAME_CHARS      64
++
++//
++// Field for field UKE_PERSIST_CRASH in the platform's UkePersist.h. The struct is
++// duplicated because this file cannot include a platform header; Version and Size are
++// what lets that reader refuse a record instead of misreading one.
++//
++typedef struct {
++  UINT32    Magic;
++  UINT32    Version;
++  UINT32    Size;
++  UINT32    Boot;
++  UINT32    Vector;
++  UINT32    EsrEc;
++  UINT32    EsrIl;
++  UINT32    NameChars;
++  UINT64    Esr;
++  UINT64    Far;
++  UINT64    Elr;
++  UINT64    Spsr;
++  UINT64    Sp;
++  UINT64    Lr;
++  UINT64    Fp;
++  UINT64    X0;
++  UINT64    ImageBase;
++  UINT64    ImageOffset;
++  CHAR8     Type[UKE_PRAM_TYPE_CHARS];
++  CHAR8     Image[UKE_PRAM_NAME_CHARS];
++} UKE_PRAM_CRASH;
++
++STATIC_ASSERT (sizeof (UKE_PRAM_CRASH) == UKE_PRAM_CRASH_SIZE, "UKE_PRAM_CRASH must match UkePersist.h");
++
++//
++// Defined further down (just before ArchVectorConfig); declared here because
++// UkePramPersistException () above calls it to strip the path off an image name.
++//
++STATIC CONST CHAR8 *BaseName (IN CONST CHAR8 *FullName);
++
++//
++// Defined further down (just before ArchVectorConfig); declared here because
++// UkePramPersistException () above uses it to strip the path off the image name.
++//
++STATIC CONST CHAR8 *BaseName (IN CONST CHAR8 *FullName);
++
++/**
++  Clean a range of normal memory to the point of coherency, inline.
++
++  dc civac over CTR_EL0.DminLine plus a dsb: no library call, no allocation, no
++  assertion, and nothing that can recurse - this runs from an exception handler, the pram
++  window is mapped write-back, and the stores may still be in the D-cache when the reset
++  happens. (ArmCacheMaintenanceLib's WriteBackInvalidateDataCacheRange does the same
++  thing, but one more call in this path is one more thing that can fail.)
++
++  @param[in]  Address  first byte to clean
++  @param[in]  Length   bytes to clean; zero is a no-op
++**/
++STATIC
++VOID
++UkePramCacheClean (
++  IN VOID   *Address,
++  IN UINTN  Length
++  )
++{
++  UINT64  Ctr;
++  UINTN   Line;
++  UINTN   Start;
++  UINTN   End;
++
++  if (Length == 0) {
++    return;
++  }
++
++  __asm__ volatile ("mrs %0, ctr_el0" : "=r" (Ctr));
++  Line  = (UINTN)4 << ((Ctr >> 16) & 0xF);
++  Start = (UINTN)Address & ~(Line - 1);
++  End   = ((UINTN)Address + Length + Line - 1) & ~(Line - 1);
++
++  for ( ; Start < End; Start += Line) {
++    __asm__ volatile ("dc civac, %0" : : "r" (Start) : "memory");
++  }
++
++  __asm__ volatile ("dsb sy" ::: "memory");
++}
++
++/**
++  The platform's crash switches, or 0 when the pram block is not there.
++
++  @retval UKE_PRAM_FLAG_* bits for this boot
++**/
++STATIC
++UINT32
++UkePramFlags (
++  VOID
++  )
++{
++  if (*(volatile UINT32 *)(UINTN)UKE_PRAM_BASE != UKE_PRAM_MAGIC) {
++    return 0;
++  }
++
++  return *(volatile UINT32 *)(UINTN)(UKE_PRAM_BASE + UKE_PRAM_FLAGS_OFFSET);
++}
++
++/**
++  Copy at most Chars - 1 bytes of a NUL-terminated ASCII string, zero-filling the rest.
++
++  @param[out]  To      destination, Chars bytes
++  @param[in]   From    source, may be NULL
++  @param[in]   Chars   destination capacity
++**/
++STATIC
++VOID
++UkePramCopyName (
++  OUT CHAR8        *To,
++  IN  CONST CHAR8  *From,
++  IN  UINTN        Chars
++  )
++{
++  UINTN  Index;
++
++  for (Index = 0; Index < Chars; Index++) {
++    To[Index] = ((From != NULL) && (Index + 1 < Chars) && (From[Index] != '\0')) ? From[Index] : '\0';
++  }
++}
++
++/**
++  Persist the dump of an unexpected exception in the platform's pram window.
++
++  Two phases on purpose: the registers and the type string are stored and cleaned
++  first, with Magic written last, so a fault inside the image lookup that follows cannot
++  cost the whole record. A record whose Magic never made it is reported by the next boot
++  as invalid rather than decoded.
++
++  @param[in]  ExceptionType  vector number (0 sync, 1 IRQ, 2 FIQ, 3 SError)
++  @param[in]  SystemContext  saved CPU context at the exception
++  @param[in]  TypeString     "Synchronous", "IRQ", "FIQ" or "SError"
++**/
++STATIC
++VOID
++UkePramPersistException (
++  IN EFI_EXCEPTION_TYPE  ExceptionType,
++  IN EFI_SYSTEM_CONTEXT  SystemContext,
++  IN CHAR8               *TypeString
++  )
++{
++  UKE_PRAM_CRASH  *Crash;
++  UINTN           ImageBase;
++  UINTN           PeCoffSizeOfHeader;
++  CHAR8           *Pdb;
++  CONST CHAR8     *Name;
++  UINTN           Chars;
++
++  if ((UkePramFlags () & UKE_PRAM_FLAG_EXCEPTION) == 0) {
++    return;
++  }
++
++  Crash = (UKE_PRAM_CRASH *)(UINTN)(UKE_PRAM_BASE + UKE_PRAM_CRASH_OFFSET);
++  Chars = 0;
++
++  Crash->Magic       = 0;
++  Crash->Version     = UKE_PRAM_CRASH_VERSION;
++  Crash->Size        = UKE_PRAM_CRASH_SIZE;
++  Crash->Boot        = *(volatile UINT32 *)(UINTN)(UKE_PRAM_BASE + UKE_PRAM_BOOT_OFFSET);
++  Crash->Vector      = (UINT32)ExceptionType;
++  Crash->Esr         = SystemContext.SystemContextAArch64->ESR;
++  Crash->Far         = SystemContext.SystemContextAArch64->FAR;
++  Crash->Elr         = SystemContext.SystemContextAArch64->ELR;
++  Crash->Spsr        = SystemContext.SystemContextAArch64->SPSR;
++  Crash->Sp          = SystemContext.SystemContextAArch64->SP;
++  Crash->Lr          = SystemContext.SystemContextAArch64->LR;
++  Crash->Fp          = SystemContext.SystemContextAArch64->FP;
++  Crash->X0          = SystemContext.SystemContextAArch64->X0;
++  Crash->EsrEc       = (UINT32)((Crash->Esr >> 26) & 0x3F);
++  Crash->EsrIl       = (UINT32)((Crash->Esr >> 25) & 0x1);
++  Crash->ImageBase   = 0;
++  Crash->ImageOffset = 0;
++  Crash->NameChars   = 0;
++  UkePramCopyName (Crash->Type, TypeString, UKE_PRAM_TYPE_CHARS);
++  UkePramCopyName (Crash->Image, NULL, UKE_PRAM_NAME_CHARS);
++
++  Crash->Magic = UKE_PRAM_CRASH_MAGIC;
++  UkePramCacheClean (Crash, sizeof (*Crash));
++
++  *(volatile UINT32 *)(UINTN)(UKE_PRAM_BASE + UKE_PRAM_CRASHES_OFFSET) += 1;
++
++  //
++  // Phase two: which image owns ELR. GetImageName () is the helper DumpCpuContext ()'s
++  // DEBUG block already calls, out of the debug image table; it allocates nothing, and a
++  // fault inside it leaves the register record above intact.
++  //
++  Pdb = GetImageName ((UINTN)Crash->Elr, &ImageBase, &PeCoffSizeOfHeader);
++  if ((Pdb != NULL) && (ImageBase != 0)) {
++    Name = BaseName (Pdb);
++    while ((Chars + 1 < UKE_PRAM_NAME_CHARS) && (Name[Chars] != '\0')) {
++      Chars++;
++    }
++
++    UkePramCopyName (Crash->Image, Name, UKE_PRAM_NAME_CHARS);
++    Crash->NameChars   = (UINT32)Chars;
++    Crash->ImageBase   = ImageBase;
++    Crash->ImageOffset = Crash->Elr - ImageBase;
++    UkePramCacheClean (Crash, sizeof (*Crash));
++  }
++}
++
++/**
++  Reset the platform instead of spinning in CpuDeadLoop (), when the platform asked for
++  it (UKE_PRAM_FLAG_RESET).
++
++  ResetCold () is ResetSystemLib's, i.e. ArmPkg/Library/ArmPsciResetSystemLib in this tree
++  (SiliciumPkg.dsc.inc:211-212): PSCI SYSTEM_RESET through ArmMonitorLib, the same call
++  gRT->ResetSystem (EfiResetCold) makes - so the exception path needs no boot service, no
++  runtime service and no lock, any of which may be what faulted.
++
++  If PSCI does not support it, ResetCold () returns and the caller falls through to the
++  ASSERT/dead loop exactly as before: every failure in this path stays non-fatal.
++**/
++STATIC
++VOID
++UkePramResetIfAsked (
++  VOID
++  )
++{
++  if ((UkePramFlags () & UKE_PRAM_FLAG_RESET) == 0) {
++    return;
++  }
++
++  ResetCold ();
++}
++
++//
++// MU_CHANGE END
++//
++
+ /**
+   Decodes and logs the fault cause of an Instruction or Data Abort
+   by mapping the Fault Status Code bits [5:0] of the ISS field to
+@@ -304,6 +577,20 @@ DumpCpuContext (
+ 
+   mRecursiveException = TRUE;
+ 
++  //
++  // MU_CHANGE START - uke: keep the dump where the next boot can print it. First thing
++  // after the recursion guard, before anything that can fault again: a reset does not
++  // clear this window, a repainted screen does.
++  //
++  UkePramPersistException (
++    ExceptionType,
++    SystemContext,
++    ((UINTN)ExceptionType <= (UINTN)EXCEPT_AARCH64_SERROR) ? mExceptionTypeString[ExceptionType] : (CHAR8 *)"?"
++    );
++  //
++  // MU_CHANGE END
++  //
++
+   CharCount = AsciiSPrint (Buffer, sizeof (Buffer), "\n\n%a Exception at 0x%016lx\n", mExceptionTypeString[ExceptionType], SystemContext.SystemContextAArch64->ELR);
+   SerialPortWrite ((UINT8 *)Buffer, CharCount);
+ 
+@@ -435,6 +722,17 @@ DumpCpuContext (
+   // aren't guaranteed to succeed.
+   LogToConsole (UnicodeBuffer);
+ 
++  //
++  // MU_CHANGE START - uke: reset instead of hanging, so the next boot lands in the menu
++  // the dump above is already in pram (UkePramPersistException), so nothing is lost by
++  // leaving; with the platform's reset switch clear this is a no-op and the dead loop
++  // below behaves exactly as upstream.
++  //
++  UkePramResetIfAsked ();
++  //
++  // MU_CHANGE END
++  //
++
+   ASSERT (FALSE);
+   CpuDeadLoop ();
+ }
+diff --git a/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf b/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf
+index 2aaf921094..5b2d7ec7fe 100644
+--- a/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf
++++ b/UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf
+@@ -98,6 +98,12 @@
+ 
+ [LibraryClasses.AARCH64]
+   ArmLib
++  # MU_CHANGE START - uke: the AArch64 handler leaves through PSCI SYSTEM_RESET
++  # (ResetCold from ArmPkg/Library/ArmPsciResetSystemLib) after persisting the dump,
++  # when the platform publishes UKE_PRAM_FLAG_RESET. Scoped to AARCH64 because that is
++  # the only architecture whose handler calls it; the SecPei instance already lists it.
++  ResetSystemLib
++  # MU_CHANGE END
+ 
+ [Guids.RISCV64, Guids.AARCH64]
+   gEfiDebugImageInfoTableGuid

@@ -1,0 +1,68 @@
+## @file
+#  Console input for the Xiaomi Pad 7 (uke, SM7675): publishes
+#  EFI_SIMPLE_TEXT_INPUT_PROTOCOL (and the Ex flavour) on the keypad vendor device
+#  path the platform already puts in the ConIn variable, so ConSplitter forwards
+#  keys to gST->ConIn and the UniXNU menu can be operated at all.
+#
+#  The keys themselves come from UkePmicKey.c, which reads the PMK8550 PON and the
+#  PMXR2230 GPIO through the SPMI PMIC arbiter.  That needs FdtLib (the live device
+#  tree carries every PMIC address), HobLib (the tree arrives in
+#  gSiliciumEntryArgHobGuid, UkeBootMemoryDxe.c:704-712), IoLib (the arbiter is
+#  already mapped device-uncacheable by MemoryMapLib.c:135) and TimerLib (each
+#  transaction is bounded by the 1000 us budget of spmi-pmic-arb.c:104).
+#
+#  DEPEX is TRUE on purpose.  This driver has no dispatch-order requirement: it
+#  publishes its protocols unconditionally, and the PMIC probe is lazy and retried
+#  from the first WaitForKey (which happens after every producer has been
+#  dispatched), so a missing or late PMIC cannot hold up dispatch.  Leaving it out
+#  of Include/APRIORI.inc also keeps it out of the APRIORI-without-DEPEX trap
+#  documented at DXE.inc:66-71.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = UkeButtonsDxe
+  FILE_GUID                      = 7E3A5B2C-4D6F-4A8B-9C1D-2E3F4A5B6C91
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UkeButtonsDxeEntry
+
+[Sources]
+  UkeButtonsDxe.c
+  UkePmicKey.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+  QcomPkg/QcomPkg.dec
+  ukePkg/uke.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  FdtLib
+  HobLib
+  IoLib
+  PcdLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gQcomKeypadDeviceGuid                         ## CONSUMES
+  gSiliciumEntryArgHobGuid                      ## CONSUMES
+
+[Protocols]
+  gEfiDevicePathProtocolGuid                    ## PRODUCES
+  gEfiSimpleTextInProtocolGuid                  ## PRODUCES
+  gEfiSimpleTextInputExProtocolGuid             ## PRODUCES
+  gQcomPmicPonProtocolGuid                      ## CONSUMES
+
+[Pcd]
+  gUkePkgTokenSpaceGuid.PcdUkePmicKeys          ## CONSUMES
+
+[Depex]
+  TRUE

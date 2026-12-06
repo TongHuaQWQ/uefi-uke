@@ -21,10 +21,12 @@
 
 [LibraryClasses]
   BaseLib
+  CacheMaintenanceLib
   BaseMemoryLib
   DevicePathLib
   DebugLib
   DxeServicesTableLib
+  IoLib
   PcdLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
@@ -36,11 +38,23 @@
 
 [Pcd]
   gUkePkgTokenSpaceGuid.PcdUkeUsbLogHoldSeconds
+  gUkePkgTokenSpaceGuid.PcdUkePanelHoldSeconds
   gUkePkgTokenSpaceGuid.PcdUkePramBase
   gUkePkgTokenSpaceGuid.PcdUkePramSize
+  gUkePkgTokenSpaceGuid.PcdUkeUsbHandoff
+  gUkePkgTokenSpaceGuid.PcdUkeUsbProbeHoldSeconds
+  gUkePkgTokenSpaceGuid.PcdUkeUsbSnapshot
+  gUkePkgTokenSpaceGuid.PcdUkeUsbSessionValid
+  gUkePkgTokenSpaceGuid.PcdUkeUsbTimerProbe
+  gUkePkgTokenSpaceGuid.PcdUkeUsbCoreProbe
+  gUkePkgTokenSpaceGuid.PcdUkeUsbPhyDump
+  gUkePkgTokenSpaceGuid.PcdUkeRamoopsBase
+  gUkePkgTokenSpaceGuid.PcdUkeRamoopsSize
+  gUkePkgTokenSpaceGuid.PcdUkePageHoldSeconds
 
 [Guids]
   gEfiEventReadyToBootGuid                      ## CONSUMES
+  gEfiEventExitBootServicesGuid                 ## CONSUMES
 
 [Depex]
   TRUE

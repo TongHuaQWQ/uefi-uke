@@ -27,7 +27,10 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"qdss_apps_region@82800000", 0x82800000, 0x02000000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"xbl_ramdump_region@84a00000", 0x84A00000, 0x00200000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"dsm_partition_1_region@86b00000", 0x86B00000, 0x03700000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  {"mpss_region@8bc00000", 0x8BC00000, 0x0CD00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  // Stock live-os4.dts marks mpss_region@8bc00000 (205 MiB) status = "disabled" (Wi-Fi-only tablet, no cellular modem).
+  // Expose the 2 MiB-aligned 204 MiB body (0x8BC00000..0x98800000) as Conv and keep the top 1 MiB guard before q6_mpss_dtb.
+  {"mpss_region_reclaim@8bc00000", 0x8BC00000, 0x0CC00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"mpss_region_guard@98800000", 0x98800000, 0x00100000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"q6_mpss_dtb_region@98900000", 0x98900000, 0x00080000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"ipa_fw_region@98980000", 0x98980000, 0x00010000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"ipa_gsi_region@98990000", 0x98990000, 0x0000A000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
@@ -48,8 +51,10 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"tatags_region@d8800000", 0xD8800000, 0x093B0000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"reserved_region@e1bb0000", 0xE1BB0000, 0x00190000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"Display Reserved", 0xE3940000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
-  {"trust_ui_vm_region@f3800000", 0xF3800000, 0x04400000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  {"oem_vm_region@f7c00000", 0xF7C00000, 0x04C00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  // Stock live-os4.dts declares trust_ui_vm (68 MiB) and oem_vm (76 MiB) as shared-dma-pool + reusable (no no-map),
+  // 2 MiB-aligned CMA RAM that macOS never uses; expose as Conv so DarwinBoot outside-memory reclaims +144 MiB.
+  {"trust_ui_vm_region@f3800000", 0xF3800000, 0x04400000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"oem_vm_region@f7c00000", 0xF7C00000, 0x04C00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"llcc_lpi_region@ff800000", 0xFF800000, 0x00380000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   // GMU pool (the ADT's gmu-memory node): the physical pages of the GMU payloads, adopted by the
   // NativeAdreno driver over IODeviceMemory::withRange instead of allocated from the kernel VM.
@@ -102,7 +107,28 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   // merging into 9 GiB; mapping that much here would hand the allocator DRAM that does not exist below
   // 0xA0000000 and abort on first touch. Keep one bank until the kernel proves it needs the fragments
   // (0x880000000+0x2FB00000, 0x8B0000000+0x9F00000, 0x8BA100000+0x1E00000).
-  {"DRAM bank high 0x8C0000000", 0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  // This one entry used to be the whole 5 GiB with type Conv, which handed XNU's own panic window to the
+  // UEFI allocator: 0x9FFE00000-0xA0000000 is the tail of exactly this run, and it is the memory
+  // [payload.adt] panic_region tells the kernel it owns (XNU maps it in check_for_panic_log() and
+  // bzero()s the whole 2 MiB on the way in). While the window was ordinary free memory, the firmware and
+  // the payload loader could allocate pages inside it, and the kernel then erased whatever they had put
+  // there before it printed a single line - which is the shape of the b156 silence (pram node in: dead;
+  // b158, node out: a live kernel with a panel message). The board-round evidence is direct: two boot
+  // stamps this port wrote at 0x9FFDFF000 and inside the window came back as the same junk words on the
+  // next boot, i.e. those pages were being reused within the boot that wrote them.
+  //
+  // So the tail is carved out and stays out: the window is Reserved (the kernel's own panic record, log
+  // snapshots and staged beacons live there), and the 64 KiB below it is Reserved for this firmware's
+  // boot stamps, which have to survive a boot to be readable at all.
+  // 8 GB SKU high DRAM fragments below 0x8C0000000 (verified zero overlap with /reserved-memory in live-runtime.dtb).
+  // Strictly 2 MiB-aligned (762 + 158 + 28 = +948 MiB) so ArmConfigureMmu() uses L2 block entries only and never
+  // exhausts SEC's 3-page (12 KiB) MMU PageTables pool with L3 4 KiB splits.
+  {"DRAM bank high frag1 0x880000000", 0x880000000, 0x02FA00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DRAM bank high frag2 0x8B0000000", 0x8B0000000, 0x009E00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DRAM bank high frag3 0x8BA200000", 0x8BA200000, 0x001C00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DRAM bank high 0x8C0000000", 0x8C0000000, 0x13FDF0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"Uke Boot Stamps", 0x9FFDF0000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+  {"Uke Pram Window", 0x9FFE00000, 0x00200000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
   {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IMEM Cookie Base", 0x146AA000, 0x00016000, AddDev, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
   {"IPC_ROUTER_TOP", 0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},

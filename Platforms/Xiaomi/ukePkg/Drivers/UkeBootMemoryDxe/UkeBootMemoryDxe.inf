@@ -23,17 +23,24 @@
   DxeServicesTableLib
   FdtLib
   HobLib
+  IoLib
   MemoryAllocationLib
+  PrintLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
 
 [Pcd]
+  gUkePkgTokenSpaceGuid.PcdUkeKeepGunyahWatchdog
   gUkePkgTokenSpaceGuid.PcdUkePramBase
   gUkePkgTokenSpaceGuid.PcdUkePramSize
 
 [Guids]
   gSiliciumEntryArgHobGuid                      ## CONSUMES
   gUkeMemStatusGuid                             ## PRODUCES
+  ## CONSUMES
+  ## The hand-off stamp re-read: read the probe slots again at ExitBootServices so the next boot can
+  ## tell "erased later in this boot" from "erased by the next boot before this driver ran".
+  gEfiEventExitBootServicesGuid
 
 [Protocols]
   gEfiBlockIoProtocolGuid                       ## PRODUCES

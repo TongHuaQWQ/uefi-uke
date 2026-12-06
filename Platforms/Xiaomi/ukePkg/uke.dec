@@ -9,6 +9,9 @@
   PACKAGE_GUID      = 7E3A5B2C-4D6F-4A8B-9C1D-2E3F4A5B6C7F
   PACKAGE_VERSION   = 0.1
 
+[Includes]
+  Include
+
 [Guids]
   gUkePkgTokenSpaceGuid = { 0x7E3A5B2C, 0x4D6F, 0x4A8B, { 0x9C, 0x1D, 0x2E, 0x3F, 0x4A, 0x5B, 0x6C, 0x70 } }
 
@@ -20,5 +23,66 @@
   #  (board.toml [payload.adt] panic_region). UkeUsbLogDxe copies whatever the
   #  previous boot left there into the log disk, so the kernel log reaches the
   #  host without any kernel-side storage driver.
+  ## Seconds the previous-boot log stays on the panel at ReadyToBoot, for a photograph.
+  gUkePkgTokenSpaceGuid.PcdUkePanelHoldSeconds|0|UINT32|0x00000004
   gUkePkgTokenSpaceGuid.PcdUkePramBase|0|UINT64|0x00000002
   gUkePkgTokenSpaceGuid.PcdUkePramSize|0|UINT64|0x00000003
+  ## Report (and stop) the USB controller state this firmware hands to the kernel:
+  #  the powered/clocks/reset/halted combination QcomXnuUsbDebug's qualifier needs.
+  gUkePkgTokenSpaceGuid.PcdUkeUsbHandoff|0|UINT32|0x00000005
+  ## Seconds the USB hand-off verdict stays on the panel, after the pram window.
+  gUkePkgTokenSpaceGuid.PcdUkeUsbProbeHoldSeconds|0|UINT32|0x00000006
+  ## Where UkeUsbLogDxe publishes the boot log as a Linux ramoops console record, so a
+  #  root adb shell can read the previous boot out of /sys/fs/pstore. 0 disables it.
+  #  Android's own device tree puts the ramoops region at 0xA7000000 with a 2 MiB console
+  #  zone; the firmware volume starts at 0xA7100000, so this uses the free first megabyte.
+  gUkePkgTokenSpaceGuid.PcdUkeRamoopsBase|0|UINT64|0x0000000A
+  gUkePkgTokenSpaceGuid.PcdUkeRamoopsSize|0|UINT32|0x0000000B
+  ## Seconds each page of the previous-boot log waits for Volume Up at ReadyToBoot.
+  #  0 disables paging (only the head/tail windows are shown).
+  gUkePkgTokenSpaceGuid.PcdUkePageHoldSeconds|0|UINT32|0x0000000C
+  ## UkeProgressDxe beat period: pets Gunyah's watchdog and counts on the panel.
+  gUkePkgTokenSpaceGuid.PcdUkeHeartbeatSeconds|0|UINT32|0x00000007
+  ## UkeProgressDxe counts every gBS->Stall (vendor timeouts) and pets the watchdog there.
+  #  Off isolates "the wrapper broke the boot" from "the vendor set broke the boot".
+  gUkePkgTokenSpaceGuid.PcdUkeHeartbeatStallHook|0|UINT32|0x00000008
+  ## UkeProgressDxe keeps its counters in the FD-Reserved page at 0xA7000000 as well.
+  gUkePkgTokenSpaceGuid.PcdUkeHeartbeatMarker|0|UINT32|0x00000009
+  ## UkeButtonsDxe reads the volume and power keys over SPMI (UkePmicKey.c): the PMK8550
+  #  PON's KPDPWR/RESIN status bits and the PMXR2230's GPIO 6 input level.  Off publishes
+  #  the keypad device exactly as before without ever touching the arbiter or the PMIC.
+  gUkePkgTokenSpaceGuid.PcdUkePmicKeys|FALSE|BOOLEAN|0x0000000D
+  ## Keep the whole dump of a firmware exception in the pram window (UkePersist.h,
+  #  UKE_PERSIST_CRASH at "Log Buffer" + 0x400) so the next boot can print it.
+  #  The writer is the AArch64 exception handler itself, added by
+  #  Resources/MuPatches/Cpu-Exception-Persist.patch; it links into DxeCore/CpuDxe and
+  #  cannot see this package, so UkeProgressDxe publishes this value into
+  #  UkePersistBlock.Flags (UKE_PERSIST_FLAG_EXCEPTION) for it to read.  FALSE leaves
+  #  the handler byte-for-byte as upstream: no pram write, no reset.
+  gUkePkgTokenSpaceGuid.PcdUkePersistException|FALSE|BOOLEAN|0x0000000E
+  ## UkeHandoffDxe: reset the platform when the payload/loader stops making progress in
+  #  the hand-off window, instead of leaving the tablet stuck until a long press.
+  #  Once the kernel boots properly (long boots become normal) this is the switch to
+  #  turn off; the window also closes for good at ExitBootServices, so a kernel that
+  #  takes minutes after the hand-off is never cut short by it.
+  gUkePkgTokenSpaceGuid.PcdUkeHandoffReset|FALSE|BOOLEAN|0x0000000F
+  # Keep the Gunyah virtual watchdog armed across the hand-off: a kernel that panics before
+  # IOPlatformExpert cannot restart itself, and a reset from Gunyah keeps DRAM (and the pram
+  # panic record) alive where a long press does not.
+  gUkePkgTokenSpaceGuid.PcdUkeKeepGunyahWatchdog|FALSE|BOOLEAN|0x0000001C
+  #
+  # UkeUsbLogDxe: power the USB30 GDSC and ungate the USB branches before
+  # hand-off.  Nothing else in this boot does it (vendor ClockDxe black-screens
+  # this tablet, and the kernel's qualifier may only touch CBCR ENABLE bits), so
+  # without this the DWC3 is power-gated when XNU starts and the kernel USB
+  # console cannot enumerate.  Failure is bounded and only logged.
+  #
+  gUkePkgTokenSpaceGuid.PcdUkeUsbSnapshot|0|UINT32|0x0000001D
+  gUkePkgTokenSpaceGuid.PcdUkeUsbSessionValid|0|UINT32|0x0000001E
+  gUkePkgTokenSpaceGuid.PcdUkeUsbTimerProbe|0|UINT32|0x0000001F
+  gUkePkgTokenSpaceGuid.PcdUkeUsbCoreProbe|0|UINT32|0x00000020
+  gUkePkgTokenSpaceGuid.PcdUkeUsbPhyDump|0|UINT32|0x00000021
+  ## Seconds without observable progress in the hand-off window before UkeHandoffDxe
+  #  resets. 0 or >3600 is rejected at run time (20 s is used and the substitution is
+  #  logged). Only meaningful while PcdUkeHandoffReset is TRUE.
+  gUkePkgTokenSpaceGuid.PcdUkeHandoffTimeoutSeconds|0|UINT32|0x00000010
