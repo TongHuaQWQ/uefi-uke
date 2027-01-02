@@ -1,8 +1,10 @@
 // Board raw files must come from uke firmware, not QRD8550.
+!if $(UKE_VENDOR_HW) == 1
   FILE FREEFORM = A1E235DE-E825-4591-9623-C43175811826 {
     SECTION UI = "SecParti.cfg"
     SECTION RAW = Binaries/uke/RawFiles/SecParti.cfg
   }
+!endif
 
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
   # The panel of this board is O82 "42 02 0b", a dual-DSI video-mode panel at 3200x2136 -- not N81A,

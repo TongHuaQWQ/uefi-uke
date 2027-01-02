@@ -67,7 +67,7 @@
   # forever.  It is separate from UKE_VENDOR_HW on purpose: its DEPEX needs SMEM,
   # PlatformInfo, PMIC (PmicDxe) and TLMM only, none of the charger/PmicGlink fleet that
   # black-screens this board.
-  UKE_VENDOR_BUTTONS             = 1
+  UKE_VENDOR_BUTTONS             = 0
 
   # The board's own key driver: UkeButtonsDxe (ukePkg/Drivers/UkeButtonsDxe) publishes
   # EFI_SIMPLE_TEXT_INPUT_PROTOCOL and EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL on the keypad vendor
@@ -316,6 +316,7 @@
   # Memory Libraries
   #
   MemoryMapLib|ukePkg/Library/MemoryMapLib/MemoryMapLib.inf
+  PlatformPeiLib|SiliciumNullPkg/Library/PlatformPeiLibNull/PlatformPeiLibNull.inf
 
   #
   # QCOM Libraries
