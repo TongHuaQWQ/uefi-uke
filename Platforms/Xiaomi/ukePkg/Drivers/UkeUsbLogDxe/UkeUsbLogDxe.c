@@ -383,8 +383,40 @@ UkeRamoopsPublish (
   Log ("ramoops: written back");
 }
 
+STATIC
+UINTN
+UkeUsbRunningClocks (
+  IN CONST UINT32  *Cbcr
+  )
+{
+  UINTN  Index;
+  UINTN  Running;
+
+  Running = 0;
+  for (Index = 0; Index < UKE_QUD_CBCR_REQUIRED; Index++) {
+    if ((Cbcr[Index] & UKE_QUD_CBCR_CLK_OFF) == 0) {
+      Running++;
+    }
+  }
+
+  return Running;
+}
+
+STATIC
+BOOLEAN
+UkeUsbCoreReady (
+  IN UINT32        Bcr,
+  IN UINT32        CfgGdscr,
+  IN CONST UINT32  *Cbcr
+  )
+{
+  return ((Bcr & 1U) == 0) &&
+         ((CfgGdscr & UKE_QUD_CFG_GDSCR_POWER_UP_COMPLETE) != 0) &&
+         (UkeUsbRunningClocks (Cbcr) == UKE_QUD_CBCR_REQUIRED);
+}
+
 /**
-  Read-only snapshot of the USB30 wrapper and the eUSB2 PHY this firmware is
+  Snapshot of the USB30 wrapper and the eUSB2 PHY this firmware is
   about to hand to the kernel.
 
   This replaces the previous UkeUsbPowerOn(), which wrote CFG_GDSCR and the
@@ -418,7 +450,7 @@ UkeRamoopsPublish (
     +0x64 HS_PHY_CTRL2  USB2_SUSPEND_N_SEL=0 (VBUS_DET_EXT_SEL set by the sequence)
     +0x94 CFG0          CMN_CTRL_OVERRIDE_EN (expected 0)
 
-  Nothing is written here; a read cannot wedge the block.
+  Read the controller or PHY only when GCC reports that the hardware is ready.
 **/
 STATIC
 VOID
@@ -466,6 +498,11 @@ UkeUsbSnapshot (
        (UINTN)((Cbcr[3] & UKE_QUD_CBCR_CLK_OFF) ? 1 : 0),
        (UINTN)((Cbcr[4] & UKE_QUD_CBCR_CLK_OFF) ? 1 : 0)
        );
+
+  if (!UkeUsbCoreReady (Bcr, CfgGdscr, Cbcr)) {
+    Log ("UKE-USBST: skip PHY and DWC3 probe (controller not ready)");
+    return;
+  }
 
   Ctrl0     = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_UTMI_CTRL0);
   Ctrl5     = MmioRead32 (UKE_QUD_PHY_BASE + UKE_QUD_PHY_UTMI_CTRL5);
@@ -805,14 +842,9 @@ UkeUsbInheritProbe (
        );
 
   Powered = (CfgGdscr & UKE_QUD_CFG_GDSCR_POWER_UP_COMPLETE) != 0;
-  ClocksRunning = 0;
-  for (Index = 0; Index < UKE_QUD_CBCR_REQUIRED; Index++) {
-    if ((Cbcr[Index] & UKE_QUD_CBCR_CLK_OFF) == 0) {
-      ClocksRunning++;
-    }
-  }
+  ClocksRunning = UkeUsbRunningClocks (Cbcr);
 
-  if (!Powered || ((Bcr & 1U) != 0) || (ClocksRunning < UKE_QUD_CBCR_REQUIRED)) {
+  if (!UkeUsbCoreReady (Bcr, CfgGdscr, Cbcr)) {
     Log (
          "UKE-QUD: NOT INHERITABLE pwr=%u rst_deasserted=%u clocks=%u/%u (DWC3 not touched)",
          (UINTN)(Powered ? 1 : 0),
@@ -821,14 +853,7 @@ UkeUsbInheritProbe (
          (UINTN)UKE_QUD_CBCR_REQUIRED
          );
 
-    //
-    // Still worth a look when the power is on but a clock is gated: the core is
-    // readable then, and a silent GSNPSID answers "wrong base address" instead of
-    // "no power".
-    //
-    if (!Powered || ((Bcr & 1U) != 0)) {
-      return;
-    }
+    return;
   }
 
   Gsnpsid = MmioRead32 (UKE_QUD_DWC3_BASE + UKE_QUD_DWC3_GSNPSID);
@@ -886,7 +911,21 @@ UkeUsbHaltOnExitBootServices (
   IN VOID       *Context
   )
 {
+  UINT32  Bcr;
+  UINT32  CfgGdscr;
+  UINT32  Cbcr[UKE_QUD_CBCR_REQUIRED];
   UINT32  Dctl;
+  UINTN   Index;
+
+  Bcr = MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_BCR);
+  CfgGdscr = MmioRead32 (UKE_QUD_GCC_BASE + UKE_QUD_GCC_CFG_GDSCR);
+  for (Index = 0; Index < UKE_QUD_CBCR_REQUIRED; Index++) {
+    Cbcr[Index] = MmioRead32 (UKE_QUD_GCC_BASE + mQudCbcrOffset[Index]);
+  }
+
+  if (!UkeUsbCoreReady (Bcr, CfgGdscr, Cbcr)) {
+    return;
+  }
 
   Dctl = MmioRead32 (UKE_QUD_DWC3_BASE + UKE_QUD_DWC3_DCTL);
   if ((Dctl & UKE_QUD_DCTL_RUN_STOP) != 0) {

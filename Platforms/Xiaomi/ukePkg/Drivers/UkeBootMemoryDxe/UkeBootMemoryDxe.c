@@ -8,12 +8,12 @@
   the few regions of its own memory map, so:
 
   * DRAM that no firmware region claims and no reserved-memory node covers is
-    added to the GCD as system memory, up to a fixed amount;
+    added to the GCD as system memory inside the windows mapped by SEC;
   * the initrd the loader placed in memory (/chosen linux,initrd-start/-end)
     is published as a read-only block device, so a FAT image in the boot
     image's ramdisk shows up as a normal volume.
 
-  Nothing here depends on a hardware address; every range comes from the DT.
+  Usable memory quantities and reservations come from the live DT.
 **/
 
 #include <Uefi.h>
@@ -29,6 +29,7 @@
 #include <Library/PcdLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <UkeDramRanges.h>
 #include <UkeMemStatus.h>
 #include <Protocol/BlockIo.h>
 #include <Guid/EventGroup.h>
@@ -39,8 +40,7 @@
 
 #define MAX_RANGES        64
 #define MIN_PIECE_SIZE    SIZE_16MB
-#define ADD_LIMIT         SIZE_2GB     // DarwinBoot wants one contiguous 1 GiB window
-#define ADD_BELOW         SIZE_4GB     // stay inside what the MMU setup maps
+#define LOW_DRAM_LIMIT    SIZE_2GB     // DarwinBoot wants one contiguous 1 GiB window
 
 typedef struct {
   UINT64  Base;
@@ -187,6 +187,101 @@ Subtract (
 }
 
 STATIC
+BOOLEAN
+ReadInitrdRange (
+  IN  CONST VOID  *Fdt,
+  OUT UINT64      *Start,
+  OUT UINT64      *End
+  )
+{
+  INT32       Chosen;
+  CONST VOID  *StartProp;
+  CONST VOID  *EndProp;
+  INT32       StartLength;
+  INT32       EndLength;
+
+  Chosen = FdtPathOffset (Fdt, "/chosen");
+  if (Chosen < 0) {
+    return FALSE;
+  }
+
+  StartProp = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
+  EndProp   = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
+  if ((StartProp == NULL) || (EndProp == NULL) ||
+      ((StartLength != 4) && (StartLength != 8)) ||
+      ((EndLength != 4) && (EndLength != 8)))
+  {
+    return FALSE;
+  }
+
+  *Start = ReadCells (StartProp, StartLength / 4);
+  *End   = ReadCells (EndProp, EndLength / 4);
+  return TRUE;
+}
+
+STATIC
+UINT64
+AddMemoryWindow (
+  IN CONST RANGE  *Holes,
+  IN UINTN        HoleCount,
+  IN CONST RANGE  *ReservedRanges,
+  IN UINTN        ReservedCount,
+  IN RANGE        Window,
+  IN UINT64       Limit
+  )
+{
+  EFI_STATUS  Status;
+  RANGE       Pieces[MAX_RANGES];
+  UINTN       PieceCount;
+  UINTN       Index;
+  UINTN       Other;
+  UINT64      Added;
+  UINT64      Base;
+  UINT64      End;
+
+  Added = 0;
+  for (Index = 0; (Index < HoleCount) && (Added < Limit); Index++) {
+    Pieces[0]  = Holes[Index];
+    PieceCount = 1;
+    for (Other = 0; Other < ReservedCount; Other++) {
+      PieceCount = Subtract (Pieces, PieceCount, ReservedRanges[Other]);
+    }
+
+    for (Other = 0; (Other < PieceCount) && (Added < Limit); Other++) {
+      Base = ALIGN_VALUE (MAX (Pieces[Other].Base, Window.Base), SIZE_2MB);
+      End  = MIN (Pieces[Other].End, Window.End) & ~((UINT64)SIZE_2MB - 1);
+      if ((End <= Base) || (End - Base < MIN_PIECE_SIZE)) {
+        continue;
+      }
+
+      End = MIN (End, Base + (Limit - Added));
+
+      //
+      // Add and map before anything can allocate from it.
+      //
+      Status = gDS->AddMemorySpace (
+                      EfiGcdMemoryTypeSystemMemory,
+                      Base,
+                      End - Base,
+                      EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB
+                      );
+      if (!EFI_ERROR (Status)) {
+        Status = gDS->SetMemorySpaceAttributes (Base, End - Base, EFI_MEMORY_WB);
+        if (EFI_ERROR (Status)) {
+          gDS->RemoveMemorySpace (Base, End - Base);
+        } else {
+          Added += End - Base;
+        }
+      }
+
+      DEBUG ((DEBUG_WARN , "UKEMEM: system memory 0x%lx-0x%lx %r\n", Base, End - 1, Status));
+    }
+  }
+
+  return Added;
+}
+
+STATIC
 VOID
 AddMemory (
   IN CONST VOID  *Fdt
@@ -209,10 +304,11 @@ AddMemory (
   UINTN                            HoleCount;
   UINTN                            PieceCount;
   UINTN                            ReservedCount;
-  RANGE                            ReservedRanges[MAX_RANGES];
+  RANGE                            ReservedRanges[MAX_RANGES + 2];
   UINTN                            Index;
   UINTN                            Other;
-  UINT64                           Added;
+  UINT64                           LowAdded;
+  UINT64                           HighAdded;
   UINT64                           Base;
   UINT64                           End;
 
@@ -253,7 +349,7 @@ AddMemory (
   }
 
   //
-  // MemoryMapLib declares the high banks statically from a 12 GB unit's DT (one 9 GiB run up to 0xB00000000).
+  // MemoryMapLib declares the baseline high banks from the reference device.
   // On a unit whose live DT has less DRAM there, or reserves part of it, those pages fault when touched (a
   // DarwinBoot file read at 0xAFD229000 took a synchronous external abort). Fence every free page of that
   // static system memory that the live DT does not describe as usable DRAM, so nothing allocates from it.
@@ -337,49 +433,25 @@ AddMemory (
 
   FreePool (Map);
 
-  //
-  // Minus everything the DT reserves; what is left is added right away.
-  //
-  Added = 0;
-  for (Index = 0; (Index < HoleCount) && (Added < ADD_LIMIT); Index++) {
-    Pieces[0]  = Holes[Index];
-    PieceCount = 1;
-    for (Other = 0; Other < ReservedCount; Other++) {
-      PieceCount = Subtract (Pieces, PieceCount, ReservedRanges[Other]);
-    }
+  LowAdded = AddMemoryWindow (
+               Holes, HoleCount, ReservedRanges, ReservedCount,
+               (RANGE){ 0, SIZE_4GB }, LOW_DRAM_LIMIT
+               );
 
-    for (Other = 0; (Other < PieceCount) && (Added < ADD_LIMIT); Other++) {
-      Base = ALIGN_VALUE (Pieces[Other].Base, SIZE_2MB);
-      End  = Pieces[Other].End & ~((UINT64)SIZE_2MB - 1);
-      if ((End <= Base) || (End - Base < MIN_PIECE_SIZE) || (End > ADD_BELOW)) {
-        continue;
-      }
-
-      End = MIN (End, Base + (ADD_LIMIT - Added));
-
-      //
-      // Add and map before anything can allocate from it.
-      //
-      Status = gDS->AddMemorySpace (
-                      EfiGcdMemoryTypeSystemMemory,
-                      Base,
-                      End - Base,
-                      EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB
-                      );
-      if (!EFI_ERROR (Status)) {
-        Status = gDS->SetMemorySpaceAttributes (Base, End - Base, EFI_MEMORY_WB);
-        if (EFI_ERROR (Status)) {
-          gDS->RemoveMemorySpace (Base, End - Base);
-        } else {
-          Added += End - Base;
-        }
-      }
-
-      DEBUG ((DEBUG_WARN , "UKEMEM: system memory 0x%lx-0x%lx %r\n", Base, End - 1, Status));
-    }
+  // Guard the loader's live DT and initrd if either lies in the extended banks.
+  Base = (UINT64)(UINTN)Fdt;
+  ReservedRanges[ReservedCount++] = (RANGE){ Base, Base + FdtTotalSize (Fdt) };
+  if (ReadInitrdRange (Fdt, &Base, &End) && (End > Base)) {
+    ReservedRanges[ReservedCount++] = (RANGE){ Base, End };
   }
 
-  DEBUG ((DEBUG_WARN , "UKEMEM: added 0x%lx bytes of system memory\n", Added));
+  HighAdded = AddMemoryWindow (
+                Holes, HoleCount, ReservedRanges, ReservedCount,
+                (RANGE){ UKE_EXTENDED_DRAM_BASE, UKE_EXTENDED_DRAM_END },
+                UKE_EXTENDED_DRAM_END - UKE_EXTENDED_DRAM_BASE
+                );
+
+  DEBUG ((DEBUG_WARN, "UKEMEM: added 0x%lx low and 0x%lx extended bytes of system memory\n", LowAdded, HighAdded));
 }
 
 #define RAM_BLOCK_SIZE  512
@@ -484,32 +556,15 @@ PublishInitrd (
   )
 {
   EFI_STATUS  Status;
-  INT32       Chosen;
-  CONST VOID  *StartProp;
-  CONST VOID  *EndProp;
-  INT32       StartLength;
-  INT32       EndLength;
   UINT64      Start;
   UINT64      End;
   EFI_HANDLE  Handle;
 
-  Chosen = FdtPathOffset (Fdt, "/chosen");
-  if (Chosen < 0) {
-    DEBUG ((DEBUG_WARN , "UKEMEM: no /chosen\n"));
+  if (!ReadInitrdRange (Fdt, &Start, &End)) {
+    DEBUG ((DEBUG_WARN, "UKEMEM: no initrd in /chosen\n"));
     return;
   }
 
-  StartProp = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
-  EndProp   = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
-  if ((StartProp == NULL) || (EndProp == NULL) ||
-      ((StartLength != 4) && (StartLength != 8)) || ((EndLength != 4) && (EndLength != 8)))
-  {
-    DEBUG ((DEBUG_WARN , "UKEMEM: no initrd in /chosen\n"));
-    return;
-  }
-
-  Start = ReadCells (StartProp, StartLength / 4);
-  End   = ReadCells (EndProp, EndLength / 4);
   mMemStatus.InitrdStart = Start;
   mMemStatus.InitrdEnd   = End;
   if (End <= Start) {
